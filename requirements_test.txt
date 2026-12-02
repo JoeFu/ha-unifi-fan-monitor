@@ -1,2 +1,2 @@
 pytest-homeassistant-custom-component
-asyncssh==2.24.2
+asyncssh>=2.14.0
