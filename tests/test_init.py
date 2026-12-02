@@ -167,3 +167,10 @@ async def test_diagnostics_redacts(hass: HomeAssistant, run: AsyncMock) -> None:
     assert diag["entry"][CONF_HOST] == "**REDACTED**"
     assert diag["sensors"]["hostname"] == "**REDACTED**"
     assert diag["sensors"]["cpu_temperature"] == 64.2
+
+
+async def test_ships_brand_icon(hass: HomeAssistant) -> None:
+    from homeassistant.loader import async_get_integration
+
+    integration = await async_get_integration(hass, DOMAIN)
+    assert integration.has_branding

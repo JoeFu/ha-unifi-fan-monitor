@@ -1,96 +1,107 @@
-# UniFi Fan Monitor（Home Assistant 集成）
+# UniFi Fan Monitor for Home Assistant
 
 [![Validate](https://github.com/JoeFu/ha-unifi-fan-monitor/actions/workflows/validate.yml/badge.svg)](https://github.com/JoeFu/ha-unifi-fan-monitor/actions/workflows/validate.yml)
-[![hacs](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz/docs/faq/custom_repositories)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz/docs/faq/custom_repositories)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-通过 SSH **只读**监控 UniFi OS 设备（Dream Wall、UDM-Pro、UDM-SE 等）的温度和风扇转速，在 Home Assistant 里显示成传感器，可以画历史曲线、做自动化告警。
+[中文说明](README.zh-CN.md)
 
-**它不会改任何风扇设置。** 集成里没有任何写入代码，风扇仍由 UniFi OS 自带的 `ufcd` 控制。
+A **read-only** Home Assistant integration that monitors the temperatures and fan speeds of UniFi OS consoles (Dream Wall, UDM-Pro, UDM-SE and similar) over SSH. Use the sensors for history graphs and overheating alerts.
 
-> English: read-only Home Assistant integration that polls a UniFi OS console over SSH for CPU / board / PSU / disk temperatures, fan RPM and PWM. It never writes to the device. The SSH host key is pinned at setup.
+**It never changes fan settings.** The integration contains no code that writes to the device. The fans stay under the control of UniFi OS's own fan daemon, `ufcd`.
 
-## 能看到什么
+## What you get
 
-在 UniFi Dream Wall 上的实际效果：
+Readings from a UniFi Dream Wall:
 
-| 实体 | 来源 | 示例 |
+| Entity | Source | Example |
 |---|---|---|
 | CPU temperature | `ubnt-systool cputemp` | 64.2 °C |
 | Board temperature 1 / 2 / 3 | `/sys/class/hwmon/hwmon0/device/temp*_input` | 64.3 / 67.3 / 62.0 °C |
 | Fan 1 speed / Fan 2 speed | `fan*_input` | 1606 / 2523 rpm |
-| Fan 1 PWM / Fan 2 PWM | `pwm*`（换算成 %，属性里有原始 0–255 值） | 37.6 % |
-| PSU 1 temperature | `hwmon` 名为 `g1320_psu1` 的芯片 | 44.8 °C |
+| Fan 1 PWM / Fan 2 PWM | `pwm*`, shown as %, with the raw 0–255 value as an attribute | 37.6 % |
+| PSU 1 temperature | hwmon chip named `g1320_psu1` | 44.8 °C |
 | Disk sda temperature | `smartctl -n standby -A /dev/sda` | 60 °C |
-| Stock fan daemon (ufcd) | `systemctl is-active ufcd` | 运行中 |
+| Stock fan daemon (ufcd) | `systemctl is-active ufcd` | Running |
 
-- 传感器是**自动发现**的：读到什么就建什么，换别的 UniFi OS 型号一般也能用。
-- 添加时转速为 0 的风扇（例如没接风扇的 fan3、fan4）和读数低于 10 °C 的温度（例如 Dream Wall 上没用到的 `g1320_psu0`，读数 3.6 °C）**默认禁用**，需要的话可以在实体设置里手动启用。
-- 硬盘温度默认 5 分钟读一次。`smartctl` 带 `-n standby` 参数，休眠中的硬盘会被跳过，不会被唤醒。
+- Sensors are **discovered automatically**: whatever the console exposes becomes an entity, so other UniFi OS models usually work too.
+- Some entities start **disabled**, and you can enable them under the entity's settings:
+  - fans reading 0 rpm at setup, such as the unused fan3 and fan4;
+  - temperatures below 10 °C at setup, such as the Dream Wall's unused `g1320_psu0`, which reads 3.6 °C.
+- Disk temperatures are read every 5 minutes by default. `smartctl` runs with `-n standby`, so a sleeping disk is skipped rather than woken up.
 
-## 安装（HACS）
+## Installation (HACS)
 
-1. HACS → 右上角 ⋮ → **Custom repositories**（自定义存储库）
-2. Repository 填 `https://github.com/JoeFu/ha-unifi-fan-monitor`，Type（类型）选 **Integration**，点 Add
-3. 在 HACS 里搜索 **UniFi Fan Monitor** → Download（下载）
-4. 重启 Home Assistant
-5. 设置 → 设备与服务 → 添加集成 → 搜索 **UniFi Fan Monitor**
+1. In HACS, open the ⋮ menu (top right) → **Custom repositories**.
+2. Enter `https://github.com/JoeFu/ha-unifi-fan-monitor`, choose type **Integration**, and click **Add**.
+3. Search HACS for **UniFi Fan Monitor** and click **Download**.
+4. Restart Home Assistant.
+5. Go to **Settings → Devices & services → Add integration** and search for **UniFi Fan Monitor**.
 
-手动安装：把 `custom_components/unifi_fan_monitor` 复制到 HA 配置目录的 `custom_components/` 下，然后重启。
+**Manual installation:** copy `custom_components/unifi_fan_monitor` into the `custom_components/` folder of your Home Assistant configuration directory, then restart.
 
-## 设置
+## Setup
 
-1. 在 UniFi OS 网页 → 控制台设置里开启 **SSH** 并设置密码。用户名固定是 `root`。
-2. 添加集成时填写设备地址（例如 `192.168.1.1`）、端口 22、用户名 `root` 和密码。
-3. 下一步会显示设备的 **SSH 主机密钥指纹**（`SHA256:...`）。把它和你自己第一次 `ssh root@设备地址` 时看到的 `ED25519 key fingerprint is SHA256:...` 对比，**一致才提交**。
+1. In the UniFi OS web UI, enable **SSH** under the console settings and set a password. The username is always `root`.
+2. When adding the integration, enter the console's address (for example `192.168.1.1`), port 22, username `root` and the SSH password.
+3. The next step shows the console's **SSH host key fingerprint** (`SHA256:...`). Compare it with the `ED25519 key fingerprint is SHA256:...` line you saw the first time you ran `ssh root@<console>` yourself. **Submit only if they match.**
 
-提交后，这个密钥会被固定下来。以后如果设备的密钥变了（恢复出厂设置、某些固件升级，或者有人在拦截连接），集成会拒绝连接，并在 HA 里提示你重新验证、核对新指纹。
+After you submit, that key is pinned. If the console's key ever changes, the integration refuses to connect and asks you to re-authenticate and check the new fingerprint. A key can change after a factory reset, after some firmware updates, or because someone is intercepting the connection.
 
-**密码只会在你确认指纹之后才发送。** 读取指纹这一步不登录。
+**The password is only sent after you confirm the fingerprint.** Reading the fingerprint does not log in.
 
-### 选项
+### Options
 
-设置 → 设备与服务 → UniFi Fan Monitor → 配置：
+Go to **Settings → Devices & services → UniFi Fan Monitor → Configure**:
 
-- 温度和风扇轮询间隔：默认 30 秒，范围 10–3600 秒
-- 硬盘 SMART 轮询间隔：默认 300 秒，范围 60–86400 秒
+- **Temperature and fan polling interval:** default 30 s, range 10–3600 s
+- **Disk SMART polling interval:** default 300 s, range 60–86400 s
 
-## 安全说明
+## Security
 
-- 集成在设备上只执行两个固定脚本（见 [`remote.py`](custom_components/unifi_fan_monitor/remote.py)），只做以下读取操作：
-  - 读 `/sys/class/hwmon` 下的文件
-  - `ubnt-systool cputemp`
-  - `systemctl cat` 和 `systemctl is-active ufcd.service`
-  - `hostname`
-  - `/etc/board.info` 和 `/usr/lib/version`（存在时）
-  - `smartctl -n standby -A`
-- 没有任何写入 `/sys`、停止服务或修改配置的代码。
-- UniFi OS 只提供 `root` SSH 账号，所以集成以 root 登录。密码保存在 HA 的配置存储里（`.storage/core.config_entries`），和其他集成的密码一样。
-- 不读取 `~/.ssh` 里的密钥、不使用 ssh-agent、不读取 `~/.ssh/config`。
-- 诊断信息（设备页 → 下载诊断）会隐去地址、用户名、密码和主机名。
+The integration runs only two fixed scripts on the console (see [`remote.py`](custom_components/unifi_fan_monitor/remote.py)). They only read:
 
-## 已知限制
+- files under `/sys/class/hwmon`
+- `ubnt-systool cputemp`
+- `systemctl cat` and `systemctl is-active ufcd.service`
+- `hostname`
+- `/etc/board.info` and `/usr/lib/version`, when present
+- `smartctl -n standby -A`
 
-- 实体在添加集成时根据当时读到的数据创建。之后插了新硬盘或换了设备，要重新加载集成才会出现新实体。
-- 板载三个温度传感器分别对应哪个部件，UniFi 没有公开，所以只叫 Board temperature 1/2/3。
-- 设备型号和固件版本从 `/etc/board.info`、`/usr/lib/version` 读取，读不到时显示为 “UniFi OS console”。
-- UniFi 交换机（USW）的风扇由固件控制，系统里没有 hwmon 接口，不支持。
+Other points:
 
-## 开发
+- There is no code that writes to `/sys`, stops services or changes configuration.
+- UniFi OS only offers the `root` SSH account, so the integration logs in as root. The password is stored in Home Assistant's config entry storage (`.storage/core.config_entries`), like other integrations' passwords.
+- No keys from `~/.ssh`, no ssh-agent, and no `~/.ssh/config` are used.
+- Diagnostics (device page → **Download diagnostics**) redact the address, username, password and hostname.
+
+## Known limitations
+
+- Entities are created from what the console reports when the integration is added. If you add a disk or change hardware later, reload the integration to pick up new entities.
+- UniFi does not document which component each of the three board temperature sensors measures, so they are named Board temperature 1/2/3.
+- The device model and firmware version are read from `/etc/board.info` and `/usr/lib/version`. When those cannot be read, the model shows as "UniFi OS console".
+- Brand icons inside the integration need Home Assistant 2026.3 or later. Older versions work, but show no icon.
+- UniFi switches (USW) are not supported. Their fans are firmware-controlled and expose no hwmon interface.
+
+## Development
 
 ```bash
 pip install -r requirements_test.txt
 python -m pytest -v
 ```
 
-测试会：
-- 用模拟 Dream Wall 的 sysfs 目录树，实际运行上面那两个 shell 脚本；
-- 对一个本地 asyncssh 服务器测试主机密钥固定、密码登录和断线重连；
-- 用 Home Assistant 测试框架跑配置流程和实体创建。
+The tests:
 
-## 致谢
+- run the two shell scripts against a fake Dream Wall sysfs tree;
+- test host key pinning, password login and reconnection against a local asyncssh server;
+- run the config flow and entity setup with the Home Assistant test harness.
 
-参考了 [iMike78/udm_pwm](https://github.com/iMike78/udm_pwm) 和 [iceteaSA/unifi-fan-control](https://github.com/iceteaSA/unifi-fan-control) 对 UniFi 风扇接口的整理。本项目代码为独立编写。
+## Credits
 
-## 许可证
+[iMike78/udm_pwm](https://github.com/iMike78/udm_pwm) and [iceteaSA/unifi-fan-control](https://github.com/iceteaSA/unifi-fan-control) documented the UniFi fan interfaces this integration reads. The code here was written independently.
+
+The icon is the Ubiquiti brand icon from [home-assistant/brands](https://github.com/home-assistant/brands/tree/master/core_brands/ubiquiti). Ubiquiti, UniFi and the U logo are trademarks of Ubiquiti Inc. **This project is not affiliated with or endorsed by Ubiquiti.**
+
+## License
 
 [MIT](LICENSE)
