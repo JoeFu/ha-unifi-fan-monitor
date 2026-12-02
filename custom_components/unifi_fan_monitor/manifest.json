@@ -1,0 +1,12 @@
+{
+  "domain": "unifi_fan_monitor",
+  "name": "UniFi Fan Monitor",
+  "codeowners": ["@JoeFu"],
+  "config_flow": true,
+  "documentation": "https://github.com/JoeFu/ha-unifi-fan-monitor",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/JoeFu/ha-unifi-fan-monitor/issues",
+  "requirements": ["asyncssh==2.24.2"],
+  "version": "0.1.0"
+}

@@ -1,0 +1,58 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to the UniFi OS console",
+        "description": "Home Assistant logs in over SSH and only reads temperatures and fan speeds. It never changes fan settings. Enable SSH under UniFi OS Settings > Console first; the username is root.",
+        "data": {
+          "host": "Host",
+          "port": "SSH port",
+          "username": "Username",
+          "password": "SSH password"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the console, for example 192.168.1.1"
+        }
+      },
+      "confirm_host_key": {
+        "title": "Confirm the SSH host key",
+        "description": "{host} presented this {algorithm} host key:\n\n`{fingerprint}`\n\nCompare it with the fingerprint you see when you SSH into the console yourself (for example the ED25519 line printed on first connection). Submit only if they match. The key is then pinned and Home Assistant will refuse to connect if it ever changes. The password is sent only after you submit."
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate {host}",
+        "description": "Enter the console's SSH password again.",
+        "data": {
+          "password": "SSH password"
+        }
+      },
+      "reauth_host_key": {
+        "title": "The SSH host key changed",
+        "description": "{host} now presents a different host key.\n\nPinned: `{old_fingerprint}`\nNew ({algorithm}): `{fingerprint}`\n\nThis is expected after a factory reset or some firmware updates. If you did neither, someone may be intercepting the connection: do not submit. Submit only after checking the new fingerprint on the console itself."
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to the console over SSH.",
+      "invalid_auth": "The console rejected the username or password.",
+      "host_key_changed": "The console's host key changed during setup. Start again.",
+      "no_sensors": "Connected, but the console exposes no hwmon temperatures, fans or CPU temperature."
+    },
+    "abort": {
+      "already_configured": "This console is already configured.",
+      "reauth_successful": "Re-authentication was successful."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Polling",
+        "data": {
+          "scan_interval": "Temperature and fan polling interval",
+          "disk_interval": "Disk SMART polling interval"
+        },
+        "data_description": {
+          "disk_interval": "smartctl is called with -n standby, so a sleeping disk is skipped rather than woken."
+        }
+      }
+    }
+  }
+}

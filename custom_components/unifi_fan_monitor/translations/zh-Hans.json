@@ -1,0 +1,58 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "连接 UniFi OS 设备",
+        "description": "Home Assistant 通过 SSH 登录设备，只读取温度和风扇转速，不会修改任何风扇设置。请先在 UniFi OS 的“控制台设置”中开启 SSH，用户名为 root。",
+        "data": {
+          "host": "地址",
+          "port": "SSH 端口",
+          "username": "用户名",
+          "password": "SSH 密码"
+        },
+        "data_description": {
+          "host": "设备的 IP 地址或主机名，例如 192.168.1.1"
+        }
+      },
+      "confirm_host_key": {
+        "title": "确认 SSH 主机密钥",
+        "description": "{host} 提供的 {algorithm} 主机密钥指纹为：\n\n`{fingerprint}`\n\n请与你自己 SSH 登录这台设备时看到的指纹对比（例如首次连接时显示的 ED25519 那一行），一致再提交。提交后该密钥会被固定，以后密钥一旦变化，Home Assistant 将拒绝连接。密码只有在你提交之后才会发送。"
+      },
+      "reauth_confirm": {
+        "title": "重新验证 {host}",
+        "description": "请重新输入设备的 SSH 密码。",
+        "data": {
+          "password": "SSH 密码"
+        }
+      },
+      "reauth_host_key": {
+        "title": "SSH 主机密钥已变化",
+        "description": "{host} 现在提供的主机密钥与之前不同。\n\n原密钥：`{old_fingerprint}`\n新密钥（{algorithm}）：`{fingerprint}`\n\n恢复出厂设置或部分固件升级后会出现这种情况。如果你两者都没做过，可能有人在拦截连接，请不要提交。请先在设备上核对新指纹，确认无误后再提交。"
+      }
+    },
+    "error": {
+      "cannot_connect": "无法通过 SSH 连接设备。",
+      "invalid_auth": "设备拒绝了用户名或密码。",
+      "host_key_changed": "设置过程中设备的主机密钥发生了变化，请重新开始。",
+      "no_sensors": "已连接，但设备没有提供任何 hwmon 温度、风扇或 CPU 温度数据。"
+    },
+    "abort": {
+      "already_configured": "这台设备已经添加过了。",
+      "reauth_successful": "重新验证成功。"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "轮询设置",
+        "data": {
+          "scan_interval": "温度和风扇轮询间隔",
+          "disk_interval": "硬盘 SMART 轮询间隔"
+        },
+        "data_description": {
+          "disk_interval": "smartctl 使用 -n standby 参数，休眠中的硬盘会被跳过，不会被唤醒。"
+        }
+      }
+    }
+  }
+}
