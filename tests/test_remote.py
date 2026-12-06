@@ -307,7 +307,10 @@ def test_control_arms_a_missing_failsafe_even_without_renew(console) -> None:
 
 def test_control_changes_nothing_without_systemd_run(console) -> None:
     root, env, state = console
-    (Path(env["PATH"].split(":")[0]) / "systemd-run").unlink()
+    bin_dir = Path(env["PATH"].split(":")[0])
+    (bin_dir / "systemd-run").unlink()
+    # Only the stubs: the CI runner has a real systemd-run elsewhere on PATH.
+    env = {**env, "PATH": str(bin_dir)}
     result = parse_control_output(_run(control_script({PWM1: 200}, 300), root, env))
     assert result.error == "no_systemd_run"
     assert (state / "ufcd").read_text() == "active\n"
