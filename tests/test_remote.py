@@ -11,7 +11,11 @@ import pytest
 
 from custom_components.unifi_fan_monitor.remote import (
     DISKS_SCRIPT,
+    RELEASE_SCRIPT,
     SENSORS_SCRIPT,
+    control_script,
+    is_pwm_path,
+    parse_control_output,
     parse_disk_output,
     parse_sensor_output,
 )
@@ -186,3 +190,186 @@ def test_parse_ignores_garbage_and_duplicate_chip_names() -> None:
         "coretemp_hwmon1/temp1_input",
     }
     assert snapshot.cpu_temperature is None
+
+
+# --- fan control scripts ------------------------------------------------------
+
+SYSTEMCTL_STUB = r"""
+echo "systemctl $*" >> "$STATE/log"
+case "$1" in
+  cat) [ -f "$STATE/has_ufcd" ];;
+  is-active)
+    if [ "$2" = --quiet ]; then unit=$3; quiet=1; else unit=$2; quiet=; fi
+    case "$unit" in
+      *.timer) if [ -f "$STATE/timer" ]; then s=active; else s=inactive; fi;;
+      *) s=$(cat "$STATE/ufcd" 2>/dev/null || echo inactive);;
+    esac
+    [ -z "$quiet" ] && echo "$s"
+    [ "$s" = active ];;
+  stop)
+    if [ "$2" = ufcd.service ] && [ ! -f "$STATE/stuck" ]; then echo inactive > "$STATE/ufcd"; fi
+    case "$2" in *.timer) rm -f "$STATE/timer";; esac
+    exit 0;;
+  start)
+    if [ "$2" = ufcd.service ] && [ ! -f "$STATE/broken" ]; then echo active > "$STATE/ufcd"; fi
+    exit 0;;
+  *) exit 0;;
+esac
+"""
+
+SYSTEMD_RUN_STUB = r"""
+echo "systemd-run $*" >> "$STATE/log"
+[ -f "$STATE/timer" ] && { echo "Unit already exists" >&2; exit 1; }
+echo "$*" > "$STATE/timer"
+"""
+
+
+@pytest.fixture
+def console(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
+    """A pwm chip plus systemctl/systemd-run stubs that keep ufcd's state."""
+    device = tmp_path / "sys/class/hwmon/hwmon0/device"
+    for name, value in (("pwm1", "96"), ("pwm2", "96"), ("pwm3", "25")):
+        _write(device / name, value + "\n")
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "has_ufcd").touch()
+    (state / "ufcd").write_text("active\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _stub(bin_dir, "systemctl", SYSTEMCTL_STUB)
+    _stub(bin_dir, "systemd-run", SYSTEMD_RUN_STUB)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": str(state)}
+    return tmp_path, env, state
+
+
+PWM1 = "/sys/class/hwmon/hwmon0/device/pwm1"
+PWM2 = "/sys/class/hwmon/hwmon0/device/pwm2"
+
+
+def test_control_stops_ufcd_arms_failsafe_and_writes(console) -> None:
+    root, env, state = console
+    script = control_script({PWM1: 128, PWM2: 300}, 300)
+    result = parse_control_output(_run(script, root, env))
+
+    assert result.error is None
+    assert result.ufcd_state == "inactive"
+    assert result.failsafe_seconds == 300
+    assert result.pwm == {f"{root}{PWM1}": 128, f"{root}{PWM2}": 255}
+    assert (root / PWM1.lstrip("/")).read_text() == "128\n"
+    assert (root / "sys/class/hwmon/hwmon0/device/pwm3").read_text() == "25\n"
+
+    log = (state / "log").read_text().splitlines()
+    # The fail-safe is armed before ufcd is stopped.
+    assert log.index(next(l for l in log if l.startswith("systemd-run"))) < log.index(
+        "systemctl stop ufcd.service"
+    )
+    timer = (state / "timer").read_text()
+    assert "--unit=unifi-fan-monitor-failsafe" in timer
+    assert "--on-active=300" in timer
+    assert timer.rstrip().endswith("start ufcd.service")
+
+
+def test_control_rearms_an_existing_failsafe(console) -> None:
+    root, env, state = console
+    _run(control_script({PWM1: 128}, 300), root, env)
+    script = control_script({PWM1: 140}, 600, renew=True)
+    result = parse_control_output(_run(script, root, env))
+    assert result.error is None
+    assert result.failsafe_seconds == 600
+    assert "--on-active=600" in (state / "timer").read_text()
+    assert result.pwm == {f"{root}{PWM1}": 140}
+
+
+def test_control_keeps_a_running_failsafe_unless_told_to_renew(console) -> None:
+    root, env, state = console
+    _run(control_script({PWM1: 128}, 300), root, env)
+    (state / "ufcd").write_text("active\n")  # something started ufcd again
+    script = control_script({PWM1: 140}, 600, renew=False)
+    result = parse_control_output(_run(script, root, env))
+
+    assert result.error is None
+    assert result.failsafe_seconds is None
+    assert "--on-active=300" in (state / "timer").read_text()
+    log = (state / "log").read_text().splitlines()
+    assert sum(line.startswith("systemd-run") for line in log) == 1
+    assert result.ufcd_state == "inactive"
+    assert result.pwm == {f"{root}{PWM1}": 140}
+
+
+def test_control_arms_a_missing_failsafe_even_without_renew(console) -> None:
+    root, env, state = console
+    script = control_script({PWM1: 140}, 300, renew=False)
+    result = parse_control_output(_run(script, root, env))
+    assert result.error is None
+    assert result.failsafe_seconds == 300
+    assert "--on-active=300" in (state / "timer").read_text()
+
+
+def test_control_changes_nothing_without_systemd_run(console) -> None:
+    root, env, state = console
+    bin_dir = Path(env["PATH"].split(":")[0])
+    (bin_dir / "systemd-run").unlink()
+    # Only the stubs: the CI runner has a real systemd-run elsewhere on PATH.
+    env = {**env, "PATH": str(bin_dir)}
+    result = parse_control_output(_run(control_script({PWM1: 200}, 300), root, env))
+    assert result.error == "no_systemd_run"
+    assert (state / "ufcd").read_text() == "active\n"
+    assert (root / PWM1.lstrip("/")).read_text() == "96\n"
+
+
+def test_control_changes_nothing_without_ufcd(console) -> None:
+    root, env, state = console
+    (state / "has_ufcd").unlink()
+    result = parse_control_output(_run(control_script({PWM1: 200}, 300), root, env))
+    assert result.error == "no_ufcd"
+    assert not (state / "timer").exists()
+    assert (root / PWM1.lstrip("/")).read_text() == "96\n"
+
+
+def test_control_does_not_write_while_ufcd_keeps_running(console) -> None:
+    root, env, state = console
+    (state / "stuck").touch()
+    result = parse_control_output(_run(control_script({PWM1: 200}, 300), root, env))
+    assert result.error == "ufcd_running"
+    assert result.ufcd_state == "active"
+    assert (root / PWM1.lstrip("/")).read_text() == "96\n"
+
+
+def test_control_reports_a_refused_write(console) -> None:
+    root, env, _ = console
+    missing = "/sys/class/hwmon/hwmon0/device/pwm9"
+    (root / "sys/class/hwmon/hwmon0/device/pwm9").mkdir()  # a directory refuses writes
+    result = parse_control_output(_run(control_script({missing: 100}, 300), root, env))
+    assert result.failed == [f"{root}{missing}"]
+
+
+def test_release_starts_ufcd_then_disarms(console) -> None:
+    root, env, state = console
+    _run(control_script({PWM1: 128}, 300), root, env)
+    result = parse_control_output(_run(RELEASE_SCRIPT, root, env))
+    assert result.error is None
+    assert result.ufcd_state == "active"
+    assert not (state / "timer").exists()
+
+
+def test_release_keeps_failsafe_when_ufcd_will_not_start(console) -> None:
+    root, env, state = console
+    _run(control_script({PWM1: 128}, 300), root, env)
+    (state / "broken").touch()
+    result = parse_control_output(_run(RELEASE_SCRIPT, root, env))
+    assert result.error == "ufcd_start"
+    assert (state / "timer").exists()
+
+
+def test_control_script_only_writes_pwm_files() -> None:
+    assert is_pwm_path(PWM1)
+    assert is_pwm_path("/sys/class/hwmon/hwmon2/pwm10")
+    for bad in (
+        "/sys/class/hwmon/hwmon0/device/pwm1_enable",
+        "/sys/class/hwmon/hwmon0/device/fan1_input",
+        "/etc/passwd",
+        "/sys/class/hwmon/hwmon0/../../../../etc/pwm1",
+    ):
+        assert not is_pwm_path(bad)
+        with pytest.raises(ValueError):
+            control_script({bad: 1}, 300)

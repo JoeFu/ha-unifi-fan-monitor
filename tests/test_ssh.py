@@ -9,7 +9,7 @@ import asyncssh
 import pytest
 
 from custom_components.unifi_fan_monitor.ssh import (
-    ReadOnlySshClient,
+    ConsoleSshClient,
     SshAuthError,
     SshConnectError,
     SshHostKeyError,
@@ -84,7 +84,7 @@ async def test_fetch_host_key_does_not_log_in(server) -> None:
 
 async def test_run_with_pinned_key_and_reuses_connection(server) -> None:
     port, key = server
-    client = ReadOnlySshClient("127.0.0.1", port, "root", PASSWORD, _public(key))
+    client = ConsoleSshClient("127.0.0.1", port, "root", PASSWORD, _public(key))
     try:
         assert await client.run("echo one") == "ran:8\n"
         first_conn = client._conn
@@ -97,7 +97,7 @@ async def test_run_with_pinned_key_and_reuses_connection(server) -> None:
 
 async def test_reconnects_after_connection_drop(server) -> None:
     port, key = server
-    client = ReadOnlySshClient("127.0.0.1", port, "root", PASSWORD, _public(key))
+    client = ConsoleSshClient("127.0.0.1", port, "root", PASSWORD, _public(key))
     try:
         await client.run("a")
         client._conn.close()
@@ -110,7 +110,7 @@ async def test_reconnects_after_connection_drop(server) -> None:
 async def test_wrong_host_key_is_refused_before_login(server) -> None:
     port, _ = server
     other = _public(asyncssh.generate_private_key("ssh-ed25519"))
-    client = ReadOnlySshClient("127.0.0.1", port, "root", PASSWORD, other)
+    client = ConsoleSshClient("127.0.0.1", port, "root", PASSWORD, other)
     with pytest.raises(SshHostKeyError):
         await client.run("echo hi")
     assert _Server.commands == []
@@ -118,7 +118,7 @@ async def test_wrong_host_key_is_refused_before_login(server) -> None:
 
 async def test_wrong_password(server) -> None:
     port, key = server
-    client = ReadOnlySshClient("127.0.0.1", port, "root", "nope", _public(key))
+    client = ConsoleSshClient("127.0.0.1", port, "root", "nope", _public(key))
     with pytest.raises(SshAuthError):
         await client.run("echo hi")
 

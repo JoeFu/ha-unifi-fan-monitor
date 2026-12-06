@@ -15,6 +15,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -24,24 +25,32 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_ALLOW_CONTROL,
     CONF_DISK_INTERVAL,
+    CONF_GUARD_TEMPERATURE,
     CONF_HOST_KEY,
+    CONF_MIN_SPEED,
     CONF_SCAN_INTERVAL,
+    DEFAULT_ALLOW_CONTROL,
     DEFAULT_DISK_INTERVAL,
+    DEFAULT_GUARD_TEMPERATURE,
+    DEFAULT_MIN_SPEED,
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_USERNAME,
     DOMAIN,
     LOGGER,
     MAX_DISK_INTERVAL,
+    MAX_GUARD_TEMPERATURE,
     MAX_SCAN_INTERVAL,
     MIN_DISK_INTERVAL,
+    MIN_GUARD_TEMPERATURE,
     MIN_SCAN_INTERVAL,
 )
 from .remote import SENSORS_SCRIPT, parse_sensor_output
 from .ssh import (
+    ConsoleSshClient,
     HostKeyInfo,
-    ReadOnlySshClient,
     SshAuthError,
     SshConnectError,
     SshHostKeyError,
@@ -77,7 +86,7 @@ class NoSensorsError(Exception):
 
 async def validate_connection(data: Mapping[str, Any], host_key: str) -> str:
     """Log in with the pinned key, run the read-only script, return a title."""
-    client = ReadOnlySshClient(
+    client = ConsoleSshClient(
         data[CONF_HOST],
         int(data[CONF_PORT]),
         data[CONF_USERNAME],
@@ -269,15 +278,18 @@ class UnifiFanMonitorConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class UnifiFanMonitorOptionsFlow(OptionsFlow):
-    """Polling intervals."""
+    """Polling intervals and fan control."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Edit polling intervals."""
+        """Edit polling intervals and fan control."""
         if user_input is not None:
             return self.async_create_entry(
-                data={key: int(value) for key, value in user_input.items()}
+                data={
+                    key: bool(value) if key == CONF_ALLOW_CONTROL else int(value)
+                    for key, value in user_input.items()
+                }
             )
         options = self.config_entry.options
         schema = vol.Schema(
@@ -301,6 +313,34 @@ class UnifiFanMonitorOptionsFlow(OptionsFlow):
                         min=MIN_DISK_INTERVAL,
                         max=MAX_DISK_INTERVAL,
                         unit_of_measurement="s",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_ALLOW_CONTROL,
+                    default=options.get(CONF_ALLOW_CONTROL, DEFAULT_ALLOW_CONTROL),
+                ): BooleanSelector(),
+                vol.Required(
+                    CONF_MIN_SPEED,
+                    default=options.get(CONF_MIN_SPEED, DEFAULT_MIN_SPEED),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        max=100,
+                        unit_of_measurement="%",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_GUARD_TEMPERATURE,
+                    default=options.get(
+                        CONF_GUARD_TEMPERATURE, DEFAULT_GUARD_TEMPERATURE
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=MIN_GUARD_TEMPERATURE,
+                        max=MAX_GUARD_TEMPERATURE,
+                        unit_of_measurement="°C",
                         mode=NumberSelectorMode.BOX,
                     )
                 ),
