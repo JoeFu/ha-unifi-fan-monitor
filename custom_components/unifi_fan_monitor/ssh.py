@@ -78,8 +78,8 @@ async def fetch_host_key(host: str, port: int) -> HostKeyInfo:
     return describe_host_key(public_key)
 
 
-class ReadOnlySshClient:
-    """Runs fixed read-only commands over one reused SSH connection."""
+class ConsoleSshClient:
+    """Runs the fixed scripts from remote.py over one reused SSH connection."""
 
     def __init__(
         self, host: str, port: int, username: str, password: str, host_key: str

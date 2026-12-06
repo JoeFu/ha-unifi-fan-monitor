@@ -46,7 +46,7 @@ async def test_full_flow_pins_host_key(hass: HomeAssistant, mock_setup_entry) ->
     run = AsyncMock(return_value=SENSORS_OUTPUT)
     with (
         patch(f"{FLOW}.fetch_host_key", return_value=describe_host_key(HOST_KEY)),
-        patch(f"{FLOW}.ReadOnlySshClient.run", run),
+        patch(f"{FLOW}.ConsoleSshClient.run", run),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], USER_INPUT
@@ -91,7 +91,7 @@ async def test_bad_password_returns_to_user_step(
     )
     with (
         patch(f"{FLOW}.fetch_host_key", return_value=describe_host_key(HOST_KEY)),
-        patch(f"{FLOW}.ReadOnlySshClient.run", side_effect=SshAuthError("no")),
+        patch(f"{FLOW}.ConsoleSshClient.run", side_effect=SshAuthError("no")),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], USER_INPUT
@@ -102,7 +102,7 @@ async def test_bad_password_returns_to_user_step(
 
     with (
         patch(f"{FLOW}.fetch_host_key", return_value=describe_host_key(HOST_KEY)),
-        patch(f"{FLOW}.ReadOnlySshClient.run", return_value=SENSORS_OUTPUT),
+        patch(f"{FLOW}.ConsoleSshClient.run", return_value=SENSORS_OUTPUT),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {**USER_INPUT, CONF_PASSWORD: "right"}
@@ -118,7 +118,7 @@ async def test_no_sensors(hass: HomeAssistant) -> None:
     )
     with (
         patch(f"{FLOW}.fetch_host_key", return_value=describe_host_key(HOST_KEY)),
-        patch(f"{FLOW}.ReadOnlySshClient.run", return_value="host\tswitch\n"),
+        patch(f"{FLOW}.ConsoleSshClient.run", return_value="host\tswitch\n"),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], USER_INPUT
@@ -149,7 +149,7 @@ async def test_reauth_with_changed_host_key(
     assert result["step_id"] == "reauth_confirm"
     with (
         patch(f"{FLOW}.fetch_host_key", return_value=describe_host_key(new_key)),
-        patch(f"{FLOW}.ReadOnlySshClient.run", return_value=SENSORS_OUTPUT),
+        patch(f"{FLOW}.ConsoleSshClient.run", return_value=SENSORS_OUTPUT),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_PASSWORD: "new-password"}
@@ -173,8 +173,24 @@ async def test_options_flow(hass: HomeAssistant, mock_setup_entry) -> None:
     )
     entry.add_to_hass(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = result["data_schema"]({})
+    # Fan control stays off unless the user turns it on.
+    assert schema["allow_control"] is False
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"scan_interval": 15.0, "disk_interval": 600.0}
+        result["flow_id"],
+        {
+            "scan_interval": 15.0,
+            "disk_interval": 600.0,
+            "allow_control": True,
+            "min_speed": 25.0,
+            "guard_temperature": 80.0,
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {"scan_interval": 15, "disk_interval": 600}
+    assert entry.options == {
+        "scan_interval": 15,
+        "disk_interval": 600,
+        "allow_control": True,
+        "min_speed": 25,
+        "guard_temperature": 80,
+    }

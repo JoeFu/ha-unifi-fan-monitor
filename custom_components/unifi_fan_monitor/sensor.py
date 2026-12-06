@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from typing import Any
 
@@ -21,7 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import UnifiFanMonitorConfigEntry, UnifiFanMonitorCoordinator
-from .entity import UnifiFanMonitorEntity
+from .entity import UnifiFanMonitorEntity, chip_label
 from .remote import HwmonReading
 
 PARALLEL_UPDATES = 0
@@ -30,19 +29,9 @@ PARALLEL_UPDATES = 0
 # (the Dream Wall's g1320_psu0 reports 3.6 °C); it starts disabled.
 IMPLAUSIBLE_TEMPERATURE = 10.0
 
-_PSU = re.compile(r"psu(\d+)$")
-
-
-def _chip_label(chip_name: str) -> str:
-    if not chip_name:
-        return ""
-    if match := _PSU.search(chip_name):
-        return f"PSU {match.group(1)}"
-    return chip_name
-
 
 def _reading_name(reading: HwmonReading, temps_in_chip: int) -> str:
-    label = _chip_label(reading.chip_name)
+    label = chip_label(reading.chip_name)
     i = reading.index
     if reading.kind == "temp":
         if not label:

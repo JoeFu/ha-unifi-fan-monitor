@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect to the UniFi OS console",
-        "description": "Home Assistant logs in over SSH and only reads temperatures and fan speeds. It never changes fan settings. Enable SSH under UniFi OS Settings > Console first; the username is root.",
+        "description": "Home Assistant logs in over SSH and reads temperatures and fan speeds. It changes nothing on the console unless you later turn on fan control in the options. Enable SSH under UniFi OS Settings > Console first; the username is root.",
         "data": {
           "host": "Host",
           "port": "SSH port",
@@ -44,15 +44,64 @@
   "options": {
     "step": {
       "init": {
-        "title": "Polling",
+        "title": "Polling and fan control",
         "data": {
           "scan_interval": "Temperature and fan polling interval",
-          "disk_interval": "Disk SMART polling interval"
+          "disk_interval": "Disk SMART polling interval",
+          "allow_control": "Allow Home Assistant to control the fans",
+          "min_speed": "Lowest fan speed Home Assistant may set",
+          "guard_temperature": "Hand the fans back to UniFi OS at"
         },
         "data_description": {
-          "disk_interval": "smartctl is called with -n standby, so a sleeping disk is skipped rather than woken."
+          "disk_interval": "smartctl is called with -n standby, so a sleeping disk is skipped rather than woken.",
+          "allow_control": "Adds a Fan control select and a fan entity per fan. While Home Assistant drives the fans, UniFi OS's fan daemon (ufcd) is stopped. If Home Assistant stops reaching the console, the console starts ufcd again by itself within 3 polling intervals (or 5 minutes, if that is longer). A reboot of the console always brings ufcd back.",
+          "min_speed": "Lower speeds are raised to this. 0 lets the fans stop.",
+          "guard_temperature": "If the CPU or any board or PSU sensor reaches this temperature while Home Assistant drives the fans, control goes back to UniFi OS."
         }
       }
+    }
+  },
+  "entity": {
+    "select": {
+      "fan_control": {
+        "name": "Fan control",
+        "state": {
+          "unifi_os": "UniFi OS (automatic)",
+          "home_assistant": "Home Assistant (manual)"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "control_unavailable": {
+      "message": "Fan control is off, or this console has no ufcd service to hand the fans back to."
+    },
+    "control_connection": {
+      "message": "Cannot reach the console: {detail}"
+    },
+    "control_no_systemd": {
+      "message": "The console has no systemd, so the fans cannot be handed back to UniFi OS safely. Nothing was changed."
+    },
+    "control_no_ufcd": {
+      "message": "The console has no ufcd service to hand the fans back to. Nothing was changed."
+    },
+    "control_no_systemd_run": {
+      "message": "The console has no systemd-run, so the fail-safe that returns the fans to UniFi OS cannot be armed. Nothing was changed."
+    },
+    "control_failsafe": {
+      "message": "The console refused to arm the fail-safe timer. Nothing was changed."
+    },
+    "control_ufcd_running": {
+      "message": "ufcd did not stop and would overwrite the new speed. Nothing was changed."
+    },
+    "control_ufcd_start": {
+      "message": "ufcd did not start again. The fans keep their last speed, and the fail-safe timer stays armed to retry."
+    },
+    "control_write_failed": {
+      "message": "The console refused to write {detail}."
+    },
+    "control_not_applied": {
+      "message": "The console accepted the new speed, but {detail} reads back a different value."
     }
   }
 }

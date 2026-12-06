@@ -1,13 +1,21 @@
-"""Read-only shell scripts run on the console, and parsers for their output.
+"""Shell scripts run on the console, and parsers for their output.
 
-Nothing here writes to the device: the scripts only read files under
-/sys/class/hwmon, run `ubnt-systool cputemp`, `systemctl cat/is-active`,
-`hostname` and `smartctl -n standby -A`.
+SENSORS_SCRIPT and DISKS_SCRIPT only read: files under /sys/class/hwmon,
+`ubnt-systool cputemp`, `systemctl cat/is-active`, `hostname` and
+`smartctl -n standby -A`.
+
+The control scripts run only when the user has turned fan control on:
+control_script() stops ufcd, writes pwmN files and arms a transient systemd
+timer that starts ufcd again if Home Assistant stops renewing it;
+RELEASE_SCRIPT starts ufcd and removes that timer. Nothing is installed or
+persisted on the console: a reboot always brings ufcd back.
 """
 
 from __future__ import annotations
 
 import re
+import shlex
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 SENSORS_SCRIPT = r"""
@@ -71,6 +79,93 @@ done
 exit 0
 """
 
+FAILSAFE_UNIT = "unifi-fan-monitor-failsafe"
+
+# Shared by both control scripts: give up early on a console without systemd
+# or without ufcd, since handing the fans back relies on both.
+_CONTROL_PRELUDE = (
+    r"""
+command -v systemctl >/dev/null 2>&1 || { printf 'error\tno_systemd\n'; exit 0; }
+systemctl cat ufcd.service >/dev/null 2>&1 || { printf 'error\tno_ufcd\n'; exit 0; }
+"""
+    + f"u={FAILSAFE_UNIT}\n"
+)
+
+# Arm the fail-safe before ufcd is stopped, so it covers every later step.
+# Each renewal adds lines to the console's journal, so a timer that is still
+# running is kept unless r=1; one that already fired (or is gone after a
+# reboot) is always armed again.
+_TAKE_CONTROL = r"""
+command -v systemd-run >/dev/null 2>&1 || { printf 'error\tno_systemd_run\n'; exit 0; }
+r=%(renew)d
+if [ "$r" = 1 ] || ! systemctl is-active --quiet "$u.timer"; then
+  systemctl stop "$u.timer" >/dev/null 2>&1
+  systemctl reset-failed "$u.timer" "$u.service" >/dev/null 2>&1
+  if ! systemd-run --quiet --unit="$u" --on-active=%(seconds)d \
+       --timer-property=AccuracySec=5s "$(command -v systemctl)" start ufcd.service >/dev/null 2>&1; then
+    printf 'error\tfailsafe\n'; exit 0
+  fi
+  printf 'failsafe\t%(seconds)d\n'
+else
+  printf 'failsafe\tkept\n'
+fi
+if systemctl is-active --quiet ufcd.service; then systemctl stop ufcd.service >/dev/null 2>&1; fi
+s=$(systemctl is-active ufcd.service 2>/dev/null)
+printf 'ufcd\t%%s\n' "$s"
+case "$s" in inactive|failed) ;; *) printf 'error\tufcd_running\n'; exit 0;; esac
+w() {
+  if { printf '%%s\n' "$2" > "$1"; } 2>/dev/null; then
+    printf 'pwm\t%%s\t%%s\n' "$1" "$(cat "$1" 2>/dev/null)"
+  else
+    printf 'fail\t%%s\n' "$1"
+  fi
+}
+"""
+
+# ufcd first: the fail-safe timer is only removed once ufcd runs again.
+RELEASE_SCRIPT = (
+    _CONTROL_PRELUDE
+    + r"""
+systemctl start ufcd.service >/dev/null 2>&1
+s=$(systemctl is-active ufcd.service 2>/dev/null)
+printf 'ufcd\t%s\n' "$s"
+if [ "$s" = active ]; then
+  systemctl stop "$u.timer" >/dev/null 2>&1
+  systemctl reset-failed "$u.timer" "$u.service" >/dev/null 2>&1
+else
+  printf 'error\tufcd_start\n'
+fi
+exit 0
+"""
+)
+
+_PWM_PATH = re.compile(r"^/sys/class/hwmon/hwmon\d+/(?:device/)?pwm\d+$")
+
+
+def is_pwm_path(path: str) -> bool:
+    """Whether a path is a hwmon pwmN file, the only kind control_script writes."""
+    return _PWM_PATH.match(path) is not None
+
+
+def control_script(
+    writes: Mapping[str, int], failsafe_seconds: int, renew: bool = True
+) -> str:
+    """Script that stops ufcd and sets each pwm file (path -> 0..255).
+
+    With renew=False a fail-safe timer that is still running is left alone.
+    """
+    lines = [
+        _CONTROL_PRELUDE,
+        _TAKE_CONTROL % {"seconds": int(failsafe_seconds), "renew": int(renew)},
+    ]
+    for path, value in writes.items():
+        if not is_pwm_path(path):
+            raise ValueError(f"Not a hwmon pwm file: {path}")
+        lines.append(f"w {shlex.quote(path)} {max(0, min(255, int(value)))}\n")
+    lines.append("exit 0\n")
+    return "".join(lines)
+
+
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 _TEMP_OR_FAN = re.compile(r"^(temp|fan)(\d+)_input$")
 _PWM = re.compile(r"^pwm(\d+)$")
@@ -109,6 +204,17 @@ class DiskReading:
     status: str  # "ok", "standby" or "unsupported"
     temperature: float | None
     model: str | None
+
+
+@dataclass(slots=True)
+class ControlResult:
+    """What control_script() or RELEASE_SCRIPT reported."""
+
+    ufcd_state: str | None = None
+    failsafe_seconds: int | None = None  # set when the fail-safe was (re)armed
+    pwm: dict[str, int] = field(default_factory=dict)  # path -> value read back
+    failed: list[str] = field(default_factory=list)  # paths that refused the write
+    error: str | None = None
 
 
 def _number(text: str) -> float | None:
@@ -198,3 +304,26 @@ def parse_disk_output(output: str) -> dict[str, DiskReading]:
             model=_clean(parts[4]),
         )
     return disks
+
+
+def parse_control_output(output: str) -> ControlResult:
+    """Parse the tab-separated output of the control scripts."""
+    result = ControlResult()
+    for line in output.splitlines():
+        parts = line.split("\t")
+        tag = parts[0]
+        if tag == "error" and len(parts) >= 2:
+            result.error = result.error or _clean(parts[1])
+        elif tag == "ufcd" and len(parts) >= 2:
+            result.ufcd_state = _clean(parts[1])
+        elif tag == "failsafe" and len(parts) >= 2:
+            if (seconds := _number(parts[1])) is not None:
+                result.failsafe_seconds = int(seconds)
+        elif tag == "pwm" and len(parts) >= 3:
+            if (value := _number(parts[2])) is not None:
+                result.pwm[parts[1]] = int(value)
+            else:
+                result.failed.append(parts[1])
+        elif tag == "fail" and len(parts) >= 2:
+            result.failed.append(parts[1])
+    return result

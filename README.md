@@ -6,9 +6,9 @@
 
 [中文说明](README.zh-CN.md)
 
-A **read-only** Home Assistant integration that monitors the temperatures and fan speeds of UniFi OS consoles (Dream Wall, UDM-Pro, UDM-SE and similar) over SSH. Use the sensors for history graphs and overheating alerts.
+A Home Assistant integration that monitors the temperatures and fan speeds of UniFi OS consoles (Dream Wall, UDM-Pro, UDM-SE and similar) over SSH, and can optionally set the fan speeds. Use the sensors for history graphs and overheating alerts.
 
-**It never changes fan settings.** The integration contains no code that writes to the device. The fans stay under the control of UniFi OS's own fan daemon, `ufcd`.
+**Out of the box it is read-only.** Until you turn on [fan control](#fan-control) in the options, nothing is written to the console and the fans stay under UniFi OS's own fan daemon, `ufcd`.
 
 ## What you get
 
@@ -29,6 +29,25 @@ Readings from a UniFi Dream Wall:
   - fans reading 0 rpm at setup, such as the unused fan3 and fan4;
   - temperatures below 10 °C at setup, such as the Dream Wall's unused `g1320_psu0`, which reads 3.6 °C.
 - Disk temperatures are read every 5 minutes by default. `smartctl` runs with `-n standby`, so a sleeping disk is skipped rather than woken up.
+
+## Fan control
+
+Turn it on under **Settings → Devices & services → UniFi Fan Monitor → Configure → Allow Home Assistant to control the fans**. It is offered on consoles where UniFi OS drives the fans with `ufcd`. It has been tried on a Dream Wall running UniFi OS 6.0.19. You then get:
+
+| Entity | What it does |
+|---|---|
+| Fan control (select) | **UniFi OS (automatic)**: `ufcd` drives the fans as usual. **Home Assistant (manual)**: `ufcd` is stopped and the fans hold the speeds you set. Switching to manual keeps the speeds `ufcd` last chose. |
+| Fan 1 / Fan 2 / … (fan) | One per PWM channel, as a percentage. Setting a speed switches to manual by itself. |
+
+While Home Assistant drives the fans:
+
+- **Every poll reasserts the speeds.** If `ufcd` came back (after a console reboot, for example), it is stopped again and the speeds are rewritten.
+- **A fail-safe timer on the console** gives the fans back to UniFi OS if Home Assistant stops renewing it: within 3 polling intervals (or 5 minutes, if that is longer) the console starts `ufcd` again by itself. Home Assistant renews it once half of that time has run out. This covers Home Assistant going offline, the network dropping, or the integration being disabled. It is a transient systemd timer: nothing is installed on the console, and a console reboot always brings `ufcd` back.
+- **A temperature limit** (default 85 °C) hands the fans back to UniFi OS when the CPU or any board or PSU sensor reaches it.
+- **A minimum speed** (default 30 %) applies to every speed Home Assistant sets. Set it to 0 to let the fans stop.
+- Choosing **UniFi OS (automatic)**, turning fan control off, or removing the integration starts `ufcd` again.
+
+The manual speeds survive Home Assistant restarts. Disk temperatures do not count toward the limit; to tie fan speed to a disk, write an automation that sets a fan's speed from the disk temperature sensor.
 
 ## Installation (HACS)
 
@@ -56,10 +75,13 @@ Go to **Settings → Devices & services → UniFi Fan Monitor → Configure**:
 
 - **Temperature and fan polling interval:** default 30 s, range 10–3600 s
 - **Disk SMART polling interval:** default 300 s, range 60–86400 s
+- **Allow Home Assistant to control the fans:** default off. See [Fan control](#fan-control).
+- **Lowest fan speed Home Assistant may set:** default 30 %, range 0–100 %
+- **Hand the fans back to UniFi OS at:** default 85 °C, range 50–110 °C
 
 ## Security
 
-The integration runs only two fixed scripts on the console (see [`remote.py`](custom_components/unifi_fan_monitor/remote.py)). They only read:
+The integration runs only fixed scripts on the console (see [`remote.py`](custom_components/unifi_fan_monitor/remote.py)). For monitoring, two scripts that only read:
 
 - files under `/sys/class/hwmon`
 - `ubnt-systool cputemp`
@@ -68,9 +90,14 @@ The integration runs only two fixed scripts on the console (see [`remote.py`](cu
 - `/etc/board.info` and `/usr/lib/version`, when present
 - `smartctl -n standby -A`
 
+Only with fan control turned on, and only once you choose a speed or manual mode, two more:
+
+- taking control: `systemd-run` arms the transient `unifi-fan-monitor-failsafe` timer (which runs `systemctl start ufcd.service`) unless one is still running and not yet due for renewal, then `systemctl stop ufcd.service`, then a number from 0 to 255 is written to each `/sys/class/hwmon/hwmonN/[device/]pwmN` file. No other path can be written: the integration refuses any path that is not a `pwmN` file.
+- handing back: `systemctl start ufcd.service`, then the fail-safe timer is removed.
+
 Other points:
 
-- There is no code that writes to `/sys`, stops services or changes configuration.
+- Nothing is installed or persisted on the console, and no configuration is changed.
 - UniFi OS only offers the `root` SSH account, so the integration logs in as root. The password is stored in Home Assistant's config entry storage (`.storage/core.config_entries`), like other integrations' passwords.
 - No keys from `~/.ssh`, no ssh-agent, and no `~/.ssh/config` are used.
 - Diagnostics (device page → **Download diagnostics**) redact the address, username, password and hostname.
@@ -82,6 +109,8 @@ Other points:
 - The device model and firmware version are read from `/etc/board.info` and `/usr/lib/version`. When those cannot be read, the model shows as "UniFi OS console".
 - Brand icons inside the integration need Home Assistant 2026.3 or later. Older versions work, but show no icon.
 - UniFi switches (USW) are not supported. Their fans are firmware-controlled and expose no hwmon interface.
+- Which PWM channel drives which fan is not documented. Fan entities are named after their channel (Fan 1 is `pwm1`); on the Dream Wall `pwm1` and `pwm2` drive fans 1 and 2. A channel whose same-numbered fan reads 0 rpm at setup, such as the Dream Wall's `pwm3`, starts disabled.
+- While Home Assistant drives the fans, the console's system journal records each renewal of the fail-safe timer: with the default 30 second polling, about every 2.5 minutes.
 
 ## Development
 
@@ -92,9 +121,9 @@ python -m pytest -v
 
 The tests:
 
-- run the two shell scripts against a fake Dream Wall sysfs tree;
+- run the shell scripts against a fake Dream Wall sysfs tree, with stand-ins for `systemctl` and `systemd-run` that keep `ufcd`'s state;
 - test host key pinning, password login and reconnection against a local asyncssh server;
-- run the config flow and entity setup with the Home Assistant test harness.
+- run the config flow, entity setup and fan control (taking over, reasserting, the temperature limit, handing back) with the Home Assistant test harness.
 
 ## Credits
 

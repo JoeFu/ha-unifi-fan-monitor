@@ -59,9 +59,9 @@ def _fake_run(sensors: str = SENSORS_OUTPUT, disks: str = DISKS_OUTPUT) -> Async
 def run() -> AsyncMock:
     mock = _fake_run()
     with (
-        patch("custom_components.unifi_fan_monitor.ssh.ReadOnlySshClient.run", mock),
+        patch("custom_components.unifi_fan_monitor.ssh.ConsoleSshClient.run", mock),
         patch(
-            "custom_components.unifi_fan_monitor.ssh.ReadOnlySshClient.close",
+            "custom_components.unifi_fan_monitor.ssh.ConsoleSshClient.close",
             AsyncMock(),
         ),
     ):
