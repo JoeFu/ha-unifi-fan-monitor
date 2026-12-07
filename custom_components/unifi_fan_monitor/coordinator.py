@@ -126,6 +126,21 @@ def _current_pwm(sensors: SensorSnapshot) -> dict[str, int]:
     return {key: int(r.value) for key, r in sensors.readings.items() if r.kind == "pwm"}
 
 
+def _readback_detail(
+    paths: list[str], writes: dict[str, int], result: ControlResult
+) -> str:
+    """'pwm1 89 → 128, pwm1_enable=2' for each pwm file that did not take its value."""
+    parts = []
+    for path in paths:
+        name = path.rsplit("/", 1)[-1]
+        got = result.pwm.get(path)
+        text = f"{name} {writes[path]} → {'?' if got is None else got}"
+        if (mode := result.pwm_enable.get(path)) is not None:
+            text += f", {name}_enable={mode}"
+        parts.append(text)
+    return "; ".join(parts)
+
+
 def _patched(sensors: SensorSnapshot, result: ControlResult) -> SensorSnapshot:
     """The snapshot with what the control script read back applied to it."""
     readings = dict(sensors.readings)
@@ -291,7 +306,9 @@ class UnifiFanMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
             if abs(result.pwm.get(path, -255) - value) > PWM_TOLERANCE
         ]
         if wrong:
-            raise FanControlError("not_applied", ", ".join(wrong), sensors=patched)
+            raise FanControlError(
+                "not_applied", _readback_detail(wrong, writes, result), sensors=patched
+            )
         return patched
 
     async def _async_release(self, sensors: SensorSnapshot) -> SensorSnapshot:

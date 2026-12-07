@@ -115,7 +115,7 @@ printf 'ufcd\t%%s\n' "$s"
 case "$s" in inactive|failed) ;; *) printf 'error\tufcd_running\n'; exit 0;; esac
 w() {
   if { printf '%%s\n' "$2" > "$1"; } 2>/dev/null; then
-    printf 'pwm\t%%s\t%%s\n' "$1" "$(cat "$1" 2>/dev/null)"
+    printf 'pwm\t%%s\t%%s\t%%s\n' "$1" "$(cat "$1" 2>/dev/null)" "$(cat "${1}_enable" 2>/dev/null)"
   else
     printf 'fail\t%%s\n' "$1"
   fi
@@ -213,6 +213,8 @@ class ControlResult:
     ufcd_state: str | None = None
     failsafe_seconds: int | None = None  # set when the fail-safe was (re)armed
     pwm: dict[str, int] = field(default_factory=dict)  # path -> value read back
+    # path -> pwmN_enable read back (1 = manual), when the chip has one
+    pwm_enable: dict[str, int] = field(default_factory=dict)
     failed: list[str] = field(default_factory=list)  # paths that refused the write
     error: str | None = None
 
@@ -324,6 +326,8 @@ def parse_control_output(output: str) -> ControlResult:
                 result.pwm[parts[1]] = int(value)
             else:
                 result.failed.append(parts[1])
+            if len(parts) >= 4 and (mode := _number(parts[3])) is not None:
+                result.pwm_enable[parts[1]] = int(mode)
         elif tag == "fail" and len(parts) >= 2:
             result.failed.append(parts[1])
     return result

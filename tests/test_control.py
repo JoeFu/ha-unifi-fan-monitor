@@ -46,6 +46,7 @@ class FakeConsole:
         self.arms = 0  # how often a fail-safe timer was (re)armed
         self.error: str | None = None  # make the next control scripts fail
         self.ignore_writes = False
+        self.enable = 1  # what every pwmN_enable reads back
         self.log: list[str] = []
 
     async def run(self, command: str) -> str:
@@ -76,7 +77,7 @@ class FakeConsole:
         for path, value in writes.items():
             if not self.ignore_writes:
                 self.pwm[path] = value
-            out += f"pwm\t{path}\t{self.pwm[path]}\n"
+            out += f"pwm\t{path}\t{self.pwm[path]}\t{self.enable}\n"
         return out
 
     def _sensors(self) -> str:
@@ -365,11 +366,14 @@ async def test_a_write_that_does_not_stick_is_reported(
     hass: HomeAssistant, console: FakeConsole
 ) -> None:
     await _setup(hass, _entry())
-    console.ignore_writes = True
+    # The chip is in automatic mode: the driver takes the write and ignores it.
+    console.ignore_writes, console.enable = True, 2
 
     with pytest.raises(HomeAssistantError) as err:
         await _set(hass, FAN_1, 50)
     assert err.value.translation_key == "control_not_applied"
+    detail = err.value.translation_placeholders["detail"]
+    assert detail == "pwm1 128 → 96, pwm1_enable=2"
     # ufcd is stopped now, so Home Assistant keeps driving (and retrying).
     assert hass.states.get(SELECT).state == "home_assistant"
     assert hass.states.get(FAN_1).attributes["percentage"] == 38
