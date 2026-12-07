@@ -30,6 +30,8 @@ async def async_get_config_entry_diagnostics(
             "min_raw": coordinator.min_raw,
             "guard_temperature": coordinator.guard_temperature,
             "failsafe_seconds": coordinator.failsafe_seconds,
+            "rewrites": coordinator.rewrites,
+            "last_rewrite": coordinator.last_rewrite,
         },
         "sensors": async_redact_data(asdict(data.sensors), TO_REDACT),
         "disks": {name: asdict(disk) for name, disk in data.disks.items()},
