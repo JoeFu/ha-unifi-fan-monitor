@@ -113,12 +113,20 @@ if systemctl is-active --quiet ufcd.service; then systemctl stop ufcd.service >/
 s=$(systemctl is-active ufcd.service 2>/dev/null)
 printf 'ufcd\t%%s\n' "$s"
 case "$s" in inactive|failed) ;; *) printf 'error\tufcd_running\n'; exit 0;; esac
+# Something else on the console (UniFi OS's LCM daemon has fan code too) can
+# put an old value back between the write and the read: write again, twice at
+# most, a second apart. Prints the value read last, pwmN_enable, how many
+# times it wrote again and what it read the first time.
 w() {
-  if { printf '%%s\n' "$2" > "$1"; } 2>/dev/null; then
-    printf 'pwm\t%%s\t%%s\t%%s\n' "$1" "$(cat "$1" 2>/dev/null)" "$(cat "${1}_enable" 2>/dev/null)"
-  else
-    printf 'fail\t%%s\n' "$1"
-  fi
+  n=0; first=
+  while :; do
+    if ! { printf '%%s\n' "$2" > "$1"; } 2>/dev/null; then printf 'fail\t%%s\n' "$1"; return; fi
+    r=$(cat "$1" 2>/dev/null); [ -n "$first" ] || first=$r
+    case "$r" in ''|*[!0-9]*) d=999;; *) d=$((r - $2));; esac
+    if [ "${d#-}" -le 2 ] || [ "$n" -ge 2 ]; then break; fi
+    n=$((n + 1)); sleep 1
+  done
+  printf 'pwm\t%%s\t%%s\t%%s\t%%s\t%%s\n' "$1" "$r" "$(cat "${1}_enable" 2>/dev/null)" "$n" "$first"
 }
 """
 
@@ -215,6 +223,8 @@ class ControlResult:
     pwm: dict[str, int] = field(default_factory=dict)  # path -> value read back
     # path -> pwmN_enable read back (1 = manual), when the chip has one
     pwm_enable: dict[str, int] = field(default_factory=dict)
+    # path -> (times written again, value read back the first time)
+    rewritten: dict[str, tuple[int, int | None]] = field(default_factory=dict)
     failed: list[str] = field(default_factory=list)  # paths that refused the write
     error: str | None = None
 
@@ -328,6 +338,12 @@ def parse_control_output(output: str) -> ControlResult:
                 result.failed.append(parts[1])
             if len(parts) >= 4 and (mode := _number(parts[3])) is not None:
                 result.pwm_enable[parts[1]] = int(mode)
+            if len(parts) >= 6 and (again := _number(parts[4])):
+                first = _number(parts[5])
+                result.rewritten[parts[1]] = (
+                    int(again),
+                    None if first is None else int(first),
+                )
         elif tag == "fail" and len(parts) >= 2:
             result.failed.append(parts[1])
     return result

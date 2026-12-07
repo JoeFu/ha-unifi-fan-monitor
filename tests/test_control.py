@@ -47,6 +47,7 @@ class FakeConsole:
         self.error: str | None = None  # make the next control scripts fail
         self.ignore_writes = False
         self.enable = 1  # what every pwmN_enable reads back
+        self.fights = 0  # next writes to pwm1 that first read back the old value
         self.log: list[str] = []
 
     async def run(self, command: str) -> str:
@@ -74,10 +75,15 @@ class FakeConsole:
             out = "failsafe\tkept\n"
         self.ufcd = "inactive"
         out += "ufcd\tinactive\n"
+        old_pwm1 = self.pwm[PWM.format(1)]
         for path, value in writes.items():
             if not self.ignore_writes:
                 self.pwm[path] = value
-            out += f"pwm\t{path}\t{self.pwm[path]}\t{self.enable}\n"
+            again = ""
+            if path == PWM.format(1) and self.fights and not self.ignore_writes:
+                self.fights -= 1
+                again = f"\t1\t{old_pwm1}"
+            out += f"pwm\t{path}\t{self.pwm[path]}\t{self.enable}{again}\n"
         return out
 
     def _sensors(self) -> str:
@@ -407,3 +413,24 @@ async def test_diagnostics_show_control_state(
     assert diag["control"]["manual"] is True
     assert diag["control"]["targets"]["0-002e/pwm1"] == 128
     assert diag["control"]["failsafe_seconds"] == 300
+    assert diag["control"]["rewrites"] == 0
+
+
+async def test_a_speed_that_had_to_be_written_again_is_not_an_error(
+    hass: HomeAssistant, console: FakeConsole
+) -> None:
+    from custom_components.unifi_fan_monitor.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    entry = _entry()
+    await _setup(hass, entry)
+    console.fights = 1
+    await _set(hass, FAN_1, 50)
+
+    assert hass.states.get(FAN_1).attributes["raw_pwm"] == 128
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert diag["control"]["rewrites"] == 1
+    assert diag["control"]["last_rewrite"] == (
+        "pwm1 128: read back 96, written again 1x, now 128"
+    )

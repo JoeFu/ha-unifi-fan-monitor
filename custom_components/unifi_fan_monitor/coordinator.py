@@ -198,6 +198,9 @@ class UnifiFanMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
         )
         self.failsafe_seconds = max(MIN_FAILSAFE_SECONDS, FAILSAFE_POLLS * scan)
         self._armed_at: float | None = None  # when this process last armed it
+        # A pwm file that read back another value and was written again.
+        self.rewrites = 0
+        self.last_rewrite: str | None = None
         self.manual = False
         self.targets: dict[str, int] = {}  # reading key -> PWM 0..255
         self._store = control_store(hass, entry.entry_id)
@@ -293,6 +296,8 @@ class UnifiFanMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
         )
         if result.failsafe_seconds is not None:
             self._armed_at = _monotonic()
+        if result.rewritten:
+            self._note_rewrites(writes, result)
         patched = _patched(sensors, result)
         if result.error:
             raise FanControlError(result.error, sensors=patched)
@@ -310,6 +315,18 @@ class UnifiFanMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
                 "not_applied", _readback_detail(wrong, writes, result), sensors=patched
             )
         return patched
+
+    def _note_rewrites(self, writes: dict[str, int], result: ControlResult) -> None:
+        parts = []
+        for path, (again, first) in result.rewritten.items():
+            self.rewrites += again
+            name = path.rsplit("/", 1)[-1]
+            parts.append(
+                f"{name} {writes.get(path, '?')}: read back {first}, written again "
+                f"{again}x, now {result.pwm.get(path, '?')}"
+            )
+        self.last_rewrite = "; ".join(parts)
+        LOGGER.info("Fan speed had to be written again: %s", self.last_rewrite)
 
     async def _async_release(self, sensors: SensorSnapshot) -> SensorSnapshot:
         """Start ufcd again and forget the manual speeds."""
