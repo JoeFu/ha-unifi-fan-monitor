@@ -126,6 +126,21 @@ def _current_pwm(sensors: SensorSnapshot) -> dict[str, int]:
     return {key: int(r.value) for key, r in sensors.readings.items() if r.kind == "pwm"}
 
 
+def _readback_detail(
+    paths: list[str], writes: dict[str, int], result: ControlResult
+) -> str:
+    """'pwm1 89 → 128, pwm1_enable=2' for each pwm file that did not take its value."""
+    parts = []
+    for path in paths:
+        name = path.rsplit("/", 1)[-1]
+        got = result.pwm.get(path)
+        text = f"{name} {writes[path]} → {'?' if got is None else got}"
+        if (mode := result.pwm_enable.get(path)) is not None:
+            text += f", {name}_enable={mode}"
+        parts.append(text)
+    return "; ".join(parts)
+
+
 def _patched(sensors: SensorSnapshot, result: ControlResult) -> SensorSnapshot:
     """The snapshot with what the control script read back applied to it."""
     readings = dict(sensors.readings)
@@ -183,6 +198,9 @@ class UnifiFanMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
         )
         self.failsafe_seconds = max(MIN_FAILSAFE_SECONDS, FAILSAFE_POLLS * scan)
         self._armed_at: float | None = None  # when this process last armed it
+        # A pwm file that read back another value and was written again.
+        self.rewrites = 0
+        self.last_rewrite: str | None = None
         self.manual = False
         self.targets: dict[str, int] = {}  # reading key -> PWM 0..255
         self._store = control_store(hass, entry.entry_id)
@@ -278,6 +296,8 @@ class UnifiFanMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
         )
         if result.failsafe_seconds is not None:
             self._armed_at = _monotonic()
+        if result.rewritten:
+            self._note_rewrites(writes, result)
         patched = _patched(sensors, result)
         if result.error:
             raise FanControlError(result.error, sensors=patched)
@@ -291,8 +311,22 @@ class UnifiFanMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
             if abs(result.pwm.get(path, -255) - value) > PWM_TOLERANCE
         ]
         if wrong:
-            raise FanControlError("not_applied", ", ".join(wrong), sensors=patched)
+            raise FanControlError(
+                "not_applied", _readback_detail(wrong, writes, result), sensors=patched
+            )
         return patched
+
+    def _note_rewrites(self, writes: dict[str, int], result: ControlResult) -> None:
+        parts = []
+        for path, (again, first) in result.rewritten.items():
+            self.rewrites += again
+            name = path.rsplit("/", 1)[-1]
+            parts.append(
+                f"{name} {writes.get(path, '?')}: read back {first}, written again "
+                f"{again}x, now {result.pwm.get(path, '?')}"
+            )
+        self.last_rewrite = "; ".join(parts)
+        LOGGER.info("Fan speed had to be written again: %s", self.last_rewrite)
 
     async def _async_release(self, sensors: SensorSnapshot) -> SensorSnapshot:
         """Start ufcd again and forget the manual speeds."""

@@ -101,7 +101,7 @@
       "message": "设备拒绝写入 {detail}。"
     },
     "control_not_applied": {
-      "message": "设备接受了新转速，但 {detail} 读回的值不一致。"
+      "message": "设备接受了新转速，但风扇芯片读回的值不一样（写入 → 读回）：{detail}。pwmN_enable 不是 1 表示芯片不在手动模式，会忽略写入的转速。"
     }
   }
 }

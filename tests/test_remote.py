@@ -335,6 +335,58 @@ def test_control_does_not_write_while_ufcd_keeps_running(console) -> None:
     assert (root / PWM1.lstrip("/")).read_text() == "96\n"
 
 
+# Puts 89 back into pwm1 for the next $STATE/fights reads, like another
+# process on the console writing an old speed between our write and read.
+FIGHTING_CAT = r"""
+case "$1" in
+  */pwm1)
+    n=$(/bin/cat "$STATE/fights" 2>/dev/null || echo 0)
+    if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$STATE/fights"; echo 89; exit 0; fi;;
+esac
+exec /bin/cat "$@"
+"""
+
+
+def test_control_writes_again_when_something_puts_an_old_value_back(console) -> None:
+    root, env, state = console
+    _stub(Path(env["PATH"].split(":")[0]), "cat", FIGHTING_CAT)
+    (state / "fights").write_text("1\n")
+    result = parse_control_output(_run(control_script({PWM1: 140}, 300), root, env))
+
+    assert result.error is None
+    assert result.pwm == {f"{root}{PWM1}": 140}
+    assert result.rewritten == {f"{root}{PWM1}": (1, 89)}
+
+
+def test_control_gives_up_after_writing_twice_more(console) -> None:
+    root, env, state = console
+    _stub(Path(env["PATH"].split(":")[0]), "cat", FIGHTING_CAT)
+    (state / "fights").write_text("9\n")
+    result = parse_control_output(_run(control_script({PWM1: 140}, 300), root, env))
+
+    assert result.pwm == {f"{root}{PWM1}": 89}
+    assert result.rewritten == {f"{root}{PWM1}": (2, 89)}
+    assert (state / "fights").read_text().strip() == "6"  # read three times
+
+
+def test_control_reports_what_each_pwm_reads_back_and_its_mode(console) -> None:
+    root, env, _ = console
+    _write(root / (PWM1.lstrip("/") + "_enable"), "2\n")
+    result = parse_control_output(
+        _run(control_script({PWM1: 89, PWM2: 89}, 300), root, env)
+    )
+    assert result.pwm == {f"{root}{PWM1}": 89, f"{root}{PWM2}": 89}
+    # pwm2 has no pwm2_enable in this tree, so nothing is reported for it.
+    assert result.pwm_enable == {f"{root}{PWM1}": 2}
+    assert result.rewritten == {}
+
+
+def test_parse_control_output_without_a_mode_column() -> None:
+    result = parse_control_output("pwm\t/sys/class/hwmon/hwmon0/pwm1\t89\n")
+    assert result.pwm == {"/sys/class/hwmon/hwmon0/pwm1": 89}
+    assert result.pwm_enable == {}
+
+
 def test_control_reports_a_refused_write(console) -> None:
     root, env, _ = console
     missing = "/sys/class/hwmon/hwmon0/device/pwm9"

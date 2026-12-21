@@ -111,6 +111,7 @@ Other points:
 - UniFi switches (USW) are not supported. Their fans are firmware-controlled and expose no hwmon interface.
 - Which PWM channel drives which fan is not documented. Fan entities are named after their channel (Fan 1 is `pwm1`); on the Dream Wall `pwm1` and `pwm2` drive fans 1 and 2. A channel whose same-numbered fan reads 0 rpm at setup, such as the Dream Wall's `pwm3`, starts disabled.
 - While Home Assistant drives the fans, the console's system journal records each renewal of the fail-safe timer: with the default 30 second polling, about every 2.5 minutes.
+- Now and then another program on the console (UniFi OS's LCM daemon `ulcmd` has fan code too) puts an old speed back just after Home Assistant wrote a new one. The integration then writes it again, at most twice, a second apart, and only reports an error if it still does not hold. The diagnostics count these rewrites.
 
 ## Development
 

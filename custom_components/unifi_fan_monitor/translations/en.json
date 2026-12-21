@@ -101,7 +101,7 @@
       "message": "The console refused to write {detail}."
     },
     "control_not_applied": {
-      "message": "The console accepted the new speed, but {detail} reads back a different value."
+      "message": "The console accepted the new speed, but the fan chip reads back a different value (written → read back): {detail}. pwmN_enable other than 1 means the chip is not in manual mode and ignores the speed."
     }
   }
 }
