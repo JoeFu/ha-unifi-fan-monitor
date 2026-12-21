@@ -1,2 +1,5 @@
 pytest-homeassistant-custom-component
+# habluetooth 10 dropped util.recover_adapter, which the test plugin still patches.
+# Remove this line once pytest-homeassistant-custom-component works with it.
+habluetooth<10
 asyncssh>=2.14.0
